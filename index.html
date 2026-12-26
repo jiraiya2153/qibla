@@ -54,13 +54,14 @@
   }
   body.found .turn { color: var(--found-light); }
   svg { width: min(100%, 360px, 52vh); height: auto; display: block; }
-  #ring { transform-origin: 200px 200px; }
-  .tick { stroke: var(--sand); stroke-width: 1.5; opacity: .5; }
-  .tick.big { stroke-width: 2.5; opacity: .9; }
+  .tick { stroke: var(--sand); stroke-width: 1.5; opacity: .35; }
   .cardinal { fill: var(--sand); font: 600 20px ui-sans-serif, system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
   .cardinal.north { fill: var(--brass); }
-  #spoke { stroke: var(--brass); stroke-width: 3; stroke-linecap: round; opacity: .85; }
-  body.found #spoke { stroke: var(--found-light); opacity: 1; }
+  #arrow { transform-origin: 200px 200px; }
+  #spoke { stroke: var(--brass); stroke-width: 7; stroke-linecap: round; }
+  #head { fill: var(--brass); }
+  body.found #spoke { stroke: var(--found-light); }
+  body.found #head { fill: var(--found-light); }
   footer { text-align: center; width: 100%; }
   button {
     appearance: none; border: 0; cursor: pointer;
@@ -83,19 +84,21 @@
     <p class="turn" id="turn" aria-live="polite"></p>
   </header>
 
-  <svg viewBox="0 0 400 400" role="img" aria-label="Compass dial showing the direction of the Kaaba">
-    <g id="ring">
-      <circle cx="200" cy="200" r="150" fill="none" stroke="var(--sand)" stroke-width="2" opacity=".9"/>
-      <g id="ticks"></g>
-      <line id="spoke" x1="200" y1="200" x2="200" y2="62"/>
-      <g id="kaaba" transform="translate(200 38)">
+  <svg viewBox="0 0 400 400" role="img" aria-label="Arrow pointing toward the Kaaba">
+    <circle cx="200" cy="200" r="150" fill="none" stroke="var(--sand)" stroke-width="2" opacity=".85"/>
+    <g id="ticks"></g>
+    <!-- Faint guide: straight ahead of your phone -->
+    <line x1="200" y1="200" x2="200" y2="62" stroke="var(--sand)" stroke-width="2" stroke-dasharray="3 9" stroke-linecap="round" opacity=".35"/>
+    <text id="north" x="200" y="112" class="cardinal north">N</text>
+    <g id="arrow">
+      <line id="spoke" x1="200" y1="200" x2="200" y2="104"/>
+      <path id="head" d="M200 74 L222 108 L178 108 Z"/>
+      <g id="kaaba" transform="translate(200 42)">
         <rect x="-19" y="-19" width="38" height="38" rx="4" fill="var(--stone)" stroke="var(--sand)" stroke-width="2"/>
         <rect x="-19" y="-9" width="38" height="7" fill="var(--brass)"/>
       </g>
     </g>
-    <!-- Fixed notch: the direction your phone is facing -->
-    <path d="M200 6 L212 28 L188 28 Z" fill="var(--sand)"/>
-    <circle cx="200" cy="200" r="5" fill="var(--sand)"/>
+    <circle cx="200" cy="200" r="7" fill="var(--sand)"/>
   </svg>
 
   <footer>
@@ -180,42 +183,28 @@
 
   // ---- UI ----
   var $ = function (id) { return document.getElementById(id); };
-  var elDeg = $("deg"), elSub = $("sub"), elTurn = $("turn"), elNote = $("note"), elGo = $("go"), elRing = $("ring");
+  var elDeg = $("deg"), elSub = $("sub"), elTurn = $("turn"), elNote = $("note"), elGo = $("go");
   var NS = "http://www.w3.org/2000/svg";
 
   (function buildDial() {
     var g = $("ticks");
-    for (var a = 0; a < 360; a += 10) {
-      var big = a % 90 === 0;
-      var inner = big ? 128 : (a % 30 === 0 ? 136 : 142);
+    for (var a = 0; a < 360; a += 15) {
       var ln = document.createElementNS(NS, "line");
-      ln.setAttribute("x1", 200 + Math.sin(a * RAD) * inner);
-      ln.setAttribute("y1", 200 - Math.cos(a * RAD) * inner);
+      ln.setAttribute("x1", 200 + Math.sin(a * RAD) * 138);
+      ln.setAttribute("y1", 200 - Math.cos(a * RAD) * 138);
       ln.setAttribute("x2", 200 + Math.sin(a * RAD) * 150);
       ln.setAttribute("y2", 200 - Math.cos(a * RAD) * 150);
-      ln.setAttribute("class", "tick" + (big ? " big" : ""));
+      ln.setAttribute("class", "tick");
       g.appendChild(ln);
     }
-    [["N", 0], ["E", 90], ["S", 180], ["W", 270]].forEach(function (c) {
-      var t = document.createElementNS(NS, "text");
-      t.setAttribute("x", 200 + Math.sin(c[1] * RAD) * 106);
-      t.setAttribute("y", 200 - Math.cos(c[1] * RAD) * 106);
-      t.setAttribute("class", "cardinal" + (c[0] === "N" ? " north" : ""));
-      t.textContent = c[0];
-      g.appendChild(t);
-    });
   })();
 
   // Everything below lives only in memory. Nothing is written to storage, cookies, or the network.
   var state = { bearing: null, decl: 0, heading: null, shown: null, started: false, raf: 0 };
 
-  function setRing(headingDeg) {
-    // The ring turns opposite to the phone so that N stays on real north.
-    elRing.setAttribute("transform", "rotate(" + (-headingDeg) + " 200 200)");
-  }
-  function placeQibla(bearing) {
-    $("spoke").setAttribute("transform", "rotate(" + bearing + " 200 200)");
-    $("kaaba").setAttribute("transform", "rotate(" + bearing + " 200 200) translate(200 38)");
+  // Turns the arrow. 0 = straight ahead of the phone, positive = to your right.
+  function setArrow(deg) {
+    $("arrow").setAttribute("transform", "rotate(" + deg + " 200 200)");
   }
 
   function showLocation(lat, lon) {
@@ -225,14 +214,13 @@
     state.bearing = b;
     state.decl = d;
     // lat/lon are not kept anywhere after this function returns.
-    placeQibla(b);
-    setRing(0);
+    setArrow(b);   // until the compass is on, the dial is drawn with north at the top
     elDeg.textContent = Math.round(b) + "°";
     elSub.textContent = "Qibla is " + windName(b) + " of you · " + km.toLocaleString("en-CA") + " km";
     elTurn.textContent = "";
     elGo.hidden = false;
     elNote.className = "note";
-    elNote.textContent = "Tap to turn on the compass. The dial shows true north, so it already matches the bearing above.";
+    elNote.textContent = "Tap to turn on the compass. The arrow will then point the way to face.";
   }
 
   function locationFailed(err) {
@@ -281,9 +269,8 @@
     if (state.shown === null) state.shown = state.heading;
     var diff = ((state.heading - state.shown + 540) % 360) - 180;
     state.shown = (state.shown + diff * 0.22 + 360) % 360;   // smooth out jitter
-    setRing(state.shown);
-
     var rel = ((state.bearing - state.shown + 540) % 360) - 180;  // + means turn right
+    setArrow(rel);
     var off = Math.abs(rel);
     var found = off <= 3;
     document.body.classList.toggle("found", found);
@@ -298,6 +285,7 @@
       window.addEventListener("deviceorientationabsolute", onOrientation, true);
       window.addEventListener("deviceorientation", onOrientation, true);
       elGo.hidden = true;
+      $("north").setAttribute("opacity", "0");
       elNote.className = "note";
       elNote.textContent = "Hold your phone flat and keep it away from metal and magnets.";
       elTurn.textContent = "Turn slowly…";
