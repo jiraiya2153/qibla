@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Privacy lock: the page may run its own inline code and styles, and nothing else.
+     connect-src 'none' means it cannot send data anywhere, even if the file were tampered with. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Qibla">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#123b45">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>Qibla</title>
+<style>
+  :root {
+    --sea: #123b45;
+    --sea-deep: #0d2c34;
+    --sand: #efe7d3;
+    --brass: #c79a3b;
+    --stone: #1d1d1b;
+    --found: #1f5a45;
+    --found-light: #9fd8ac;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--sea);
+    color: var(--sand);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", sans-serif;
+    transition: background-color .6s ease;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body.found { background: var(--found); }
+  main {
+    min-height: 100%;
+    max-width: 480px;
+    margin: 0 auto;
+    padding: 28px 24px 24px;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  }
+  header { text-align: center; min-height: 118px; }
+  .deg {
+    font-family: ui-serif, "New York", Georgia, serif;
+    font-size: 64px; line-height: 1; font-weight: 500; letter-spacing: -0.01em;
+    margin: 0;
+  }
+  .sub { margin: 8px 0 0; font-size: 15px; opacity: .78; }
+  .turn {
+    margin: 14px 0 0; font-size: 20px; font-weight: 600; min-height: 28px;
+  }
+  body.found .turn { color: var(--found-light); }
+  svg { width: min(100%, 360px, 52vh); height: auto; display: block; }
+  #ring { transform-origin: 200px 200px; }
+  .tick { stroke: var(--sand); stroke-width: 1.5; opacity: .5; }
+  .tick.big { stroke-width: 2.5; opacity: .9; }
+  .cardinal { fill: var(--sand); font: 600 20px ui-sans-serif, system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
+  .cardinal.north { fill: var(--brass); }
+  #spoke { stroke: var(--brass); stroke-width: 3; stroke-linecap: round; opacity: .85; }
+  body.found #spoke { stroke: var(--found-light); opacity: 1; }
+  footer { text-align: center; width: 100%; }
+  button {
+    appearance: none; border: 0; cursor: pointer;
+    background: var(--sand); color: var(--sea-deep);
+    font: 600 18px ui-sans-serif, system-ui, sans-serif;
+    padding: 16px 28px; border-radius: 14px; min-width: 220px;
+  }
+  button:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
+  button[hidden] { display: none; }
+  .note { margin: 14px auto 0; font-size: 13.5px; line-height: 1.45; opacity: .7; max-width: 34ch; }
+  .note.alert { opacity: 1; color: #f2d58a; }
+  @media (prefers-reduced-motion: reduce) { body { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="deg" id="deg">&nbsp;</p>
+    <p class="sub" id="sub">Finding your location…</p>
+    <p class="turn" id="turn" aria-live="polite"></p>
+  </header>
+
+  <svg viewBox="0 0 400 400" role="img" aria-label="Compass dial showing the direction of the Kaaba">
+    <g id="ring">
+      <circle cx="200" cy="200" r="150" fill="none" stroke="var(--sand)" stroke-width="2" opacity=".9"/>
+      <g id="ticks"></g>
+      <line id="spoke" x1="200" y1="200" x2="200" y2="62"/>
+      <g id="kaaba" transform="translate(200 38)">
+        <rect x="-19" y="-19" width="38" height="38" rx="4" fill="var(--stone)" stroke="var(--sand)" stroke-width="2"/>
+        <rect x="-19" y="-9" width="38" height="7" fill="var(--brass)"/>
+      </g>
+    </g>
+    <!-- Fixed notch: the direction your phone is facing -->
+    <path d="M200 6 L212 28 L188 28 Z" fill="var(--sand)"/>
+    <circle cx="200" cy="200" r="5" fill="var(--sand)"/>
+  </svg>
+
+  <footer>
+    <button id="go" type="button" hidden>Start compass</button>
+    <p class="note" id="note"></p>
+  </footer>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  // The Kaaba, Makkah
+  var KAABA_LAT = 21.422487, KAABA_LON = 39.826206;
+  var RAD = Math.PI / 180;
+
+  // ---- Magnetic declination: World Magnetic Model 2025 (valid 2025–2030), computed on-device ----
+  var G  = [0,-29351.8,-1410.8,-2556.6,2951.1,1649.3,1361,-2404.1,1243.8,453.6,895,799.5,55.7,-281.1,12.1,-233.2,368.9,187.2,-138.7,-142,20.9,64.4,63.8,76.9,-115.7,-40.9,14.9,-60.7,79.5,-77,-8.8,59.3,15.8,2.5,-11.1,14.2,23.2,10.8,-17.5,2,-21.7,16.9,15,-16.8,0.9,4.6,7.8,3,-0.2,-2.5,-13.1,2.4,8.6,-8.7,-12.9,-1.3,-6.4,0.2,2,-1,-0.6,-0.9,1.5,0.9,-2.7,-3.9,2.9,-1.5,-2.5,2.4,-0.6,-0.1,-0.6,-0.1,1.1,-1,-0.2,2.6,-2,-0.2,0.3,1.2,-1.3,0.6,0.6,0.5,-0.1,-0.4,-0.2,-1.3,-0.7];
+  var H  = [0,0,4545.4,0,-3133.6,-815.1,0,-56.6,237.5,-549.5,0,278.6,-133.9,212,-375.6,0,45.4,220.2,-122.9,43,106.1,0,-18.4,16.8,48.8,-59.8,10.9,72.7,0,-48.9,-14.4,-1,23.4,-7.4,-25.1,-2.3,0,7.1,-12.6,11.4,-9.7,12.7,0.7,-5.2,3.9,0,-24.8,12.2,8.3,-3.3,-5.2,7.2,-0.6,0.8,10,0,3.3,0,2.4,5.3,-9.1,0.4,-4.2,-3.8,0.9,-9.1,0,0,2.9,-0.6,0.2,0.5,-0.3,-1.2,-1.7,-2.9,-1.8,-2.3,0,-1.3,0.7,1,-1.4,0,0.6,-0.1,0.8,0.1,-1,0.1,0.2];
+  var DG = [0,12,9.7,-11.6,-5.2,-8,-1.3,-4.2,0.4,-15.6,-1.6,-2.4,-6,5.6,-7,0.6,1.4,0,0.6,2.2,0.9,-0.2,-0.4,0.9,1.2,-0.9,0.3,0.9,0,-0.1,-0.1,0.5,-0.1,-0.8,-0.8,0.8,-0.1,0.2,0,0.5,-0.1,0.3,0.2,0,0.2,0,-0.1,0.1,0.3,-0.3,0,0.3,-0.1,0.1,-0.1,0.1,0,0.1,0.1,0,-0.3,0,-0.1,-0.1,0,0,0,0,0,0,0,-0.1,0,0,-0.1,-0.1,-0.1,-0.1,0,0,0,0,0,0,0.1,0,0,0,-0.1,0,-0.1];
+  var DH = [0,0,-21.5,0,-27.7,-12.1,0,4,-0.3,-4.1,0,-1.1,4.1,1.6,-4.4,0,-0.5,2.2,0.4,1.7,1.9,0,0.3,-1.6,-0.4,0.9,0.7,0.9,0,0.6,0.5,-0.8,0,-1,0.6,-0.2,0,-0.2,0.5,-0.4,0.4,-0.5,-0.6,0.3,0.2,0,-0.3,0.3,-0.3,0.3,0.2,-0.1,-0.2,0.4,0.1,0,0,0,-0.2,0.1,-0.1,0.1,0,-0.1,0.2,0,0,0,0.1,0,0.1,0,0,0.1,0,0,0,0,0,0,0,-0.1,0.1,0,0,0,0,0,0,0,-0.1];
+
+  function legendre(phi) {
+    var x = Math.sin(phi), c = Math.cos(phi), p = [], n, m;
+    for (n = 0; n <= 12; n++) { p[n] = []; for (m = 0; m <= n; m++) p[n][m] = 0; }
+    p[0][0] = 1;
+    for (n = 1; n <= 12; n++) {
+      p[n][n] = (n === 1 ? 1 : Math.sqrt(1 - 1 / (2 * n))) * c * p[n - 1][n - 1];
+      for (m = 0; m < n; m++) {
+        var a = (2 * n - 1) * x * p[n - 1][m];
+        var b = (n - 2 >= m) ? Math.sqrt((n - 1) * (n - 1) - m * m) * p[n - 2][m] : 0;
+        p[n][m] = (a - b) / Math.sqrt(n * n - m * m);
+      }
+    }
+    return p;
+  }
+
+  // Degrees east of true north (positive) or west (negative)
+  function declination(latDeg, lonDeg, date) {
+    var y = date.getUTCFullYear();
+    var t = y + (date - Date.UTC(y, 0, 1)) / (365 * 864e5) - 2025;
+    var a = 6378.137, e2 = 0.00669437999014, re = 6371.2;
+    var phi = latDeg * RAD, lam = lonDeg * RAD;
+    var Rc = a / Math.sqrt(1 - e2 * Math.pow(Math.sin(phi), 2));
+    var pp = Rc * Math.cos(phi), z = Rc * (1 - e2) * Math.sin(phi);
+    var r = Math.hypot(pp, z), ps = Math.asin(z / r);
+    var e = 1e-6, P0 = legendre(ps), Pu = legendre(ps + e), Pd = legendre(ps - e);
+    var bx = 0, by = 0, bz = 0;
+    for (var n = 1; n <= 12; n++) {
+      var f = Math.pow(re / r, n + 2);
+      for (var m = 0; m <= n; m++) {
+        var i = n * (n + 1) / 2 + m;
+        var g = G[i] + t * DG[i], h = H[i] + t * DH[i];
+        var cm = Math.cos(m * lam), sm = Math.sin(m * lam);
+        var dp = (Pu[n][m] - Pd[n][m]) / (2 * e);
+        bz -= f * (g * cm + h * sm) * (n + 1) * P0[n][m];
+        by += f * (g * sm - h * cm) * m * P0[n][m];
+        bx -= f * (g * cm + h * sm) * dp;
+      }
+    }
+    by /= Math.cos(ps);
+    var d = ps - phi;
+    var bxg = bx * Math.cos(d) - bz * Math.sin(d);
+    return Math.atan2(by, bxg) / RAD;
+  }
+
+  // ---- Qibla: initial great-circle bearing from the user to the Kaaba, clockwise from true north ----
+  function qiblaBearing(lat, lon) {
+    var p1 = lat * RAD, p2 = KAABA_LAT * RAD, dl = (KAABA_LON - lon) * RAD;
+    var y = Math.sin(dl) * Math.cos(p2);
+    var x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+    return (Math.atan2(y, x) / RAD + 360) % 360;
+  }
+  function distanceKm(lat, lon) {
+    var p1 = lat * RAD, p2 = KAABA_LAT * RAD, dp = p2 - p1, dl = (KAABA_LON - lon) * RAD;
+    var h = Math.pow(Math.sin(dp / 2), 2) + Math.cos(p1) * Math.cos(p2) * Math.pow(Math.sin(dl / 2), 2);
+    return 6371 * 2 * Math.asin(Math.sqrt(h));
+  }
+
+  var WINDS = ["north","north-northeast","northeast","east-northeast","east","east-southeast","southeast","south-southeast","south","south-southwest","southwest","west-southwest","west","west-northwest","northwest","north-northwest"];
+  function windName(deg) { return WINDS[Math.round(deg / 22.5) % 16]; }
+
+  // ---- UI ----
+  var $ = function (id) { return document.getElementById(id); };
+  var elDeg = $("deg"), elSub = $("sub"), elTurn = $("turn"), elNote = $("note"), elGo = $("go"), elRing = $("ring");
+  var NS = "http://www.w3.org/2000/svg";
+
+  (function buildDial() {
+    var g = $("ticks");
+    for (var a = 0; a < 360; a += 10) {
+      var big = a % 90 === 0;
+      var inner = big ? 128 : (a % 30 === 0 ? 136 : 142);
+      var ln = document.createElementNS(NS, "line");
+      ln.setAttribute("x1", 200 + Math.sin(a * RAD) * inner);
+      ln.setAttribute("y1", 200 - Math.cos(a * RAD) * inner);
+      ln.setAttribute("x2", 200 + Math.sin(a * RAD) * 150);
+      ln.setAttribute("y2", 200 - Math.cos(a * RAD) * 150);
+      ln.setAttribute("class", "tick" + (big ? " big" : ""));
+      g.appendChild(ln);
+    }
+    [["N", 0], ["E", 90], ["S", 180], ["W", 270]].forEach(function (c) {
+      var t = document.createElementNS(NS, "text");
+      t.setAttribute("x", 200 + Math.sin(c[1] * RAD) * 106);
+      t.setAttribute("y", 200 - Math.cos(c[1] * RAD) * 106);
+      t.setAttribute("class", "cardinal" + (c[0] === "N" ? " north" : ""));
+      t.textContent = c[0];
+      g.appendChild(t);
+    });
+  })();
+
+  // Everything below lives only in memory. Nothing is written to storage, cookies, or the network.
+  var state = { bearing: null, decl: 0, heading: null, shown: null, started: false, raf: 0 };
+
+  function setRing(headingDeg) {
+    // The ring turns opposite to the phone so that N stays on real north.
+    elRing.setAttribute("transform", "rotate(" + (-headingDeg) + " 200 200)");
+  }
+  function placeQibla(bearing) {
+    $("spoke").setAttribute("transform", "rotate(" + bearing + " 200 200)");
+    $("kaaba").setAttribute("transform", "rotate(" + bearing + " 200 200) translate(200 38)");
+  }
+
+  function showLocation(lat, lon) {
+    var b = qiblaBearing(lat, lon);
+    var d = declination(lat, lon, new Date());
+    var km = Math.round(distanceKm(lat, lon));
+    state.bearing = b;
+    state.decl = d;
+    // lat/lon are not kept anywhere after this function returns.
+    placeQibla(b);
+    setRing(0);
+    elDeg.textContent = Math.round(b) + "°";
+    elSub.textContent = "Qibla is " + windName(b) + " of you · " + km.toLocaleString("en-CA") + " km";
+    elTurn.textContent = "";
+    elGo.hidden = false;
+    elNote.className = "note";
+    elNote.textContent = "Tap to turn on the compass. The dial shows true north, so it already matches the bearing above.";
+  }
+
+  function locationFailed(err) {
+    var msg = "Couldn’t get your location.";
+    if (err && err.code === 1) msg = "Location is turned off for this page. In Settings, open Privacy & Security, then Location Services, then Safari Websites, and allow While Using.";
+    else if (err && err.code === 3) msg = "Finding your location took too long. Move near a window and reopen the app.";
+    elDeg.innerHTML = "&nbsp;";
+    elSub.textContent = "Location unavailable";
+    elNote.className = "note alert";
+    elNote.textContent = msg;
+  }
+
+  function findLocation() {
+    if (!("geolocation" in navigator)) { locationFailed(null); return; }
+    // One-time lookup. watchPosition is never used, so there is no continuous tracking.
+    navigator.geolocation.getCurrentPosition(
+      function (pos) { showLocation(pos.coords.latitude, pos.coords.longitude); },
+      locationFailed,
+      { enableHighAccuracy: false, timeout: 20000, maximumAge: 0 }
+    );
+  }
+
+  // ---- Compass ----
+  function onOrientation(ev) {
+    var h = null;
+    if (typeof ev.webkitCompassHeading === "number") {
+      h = ev.webkitCompassHeading;                       // iPhone: clockwise from magnetic north
+      if (typeof ev.webkitCompassAccuracy === "number" && (ev.webkitCompassAccuracy < 0 || ev.webkitCompassAccuracy > 30)) {
+        elNote.className = "note alert";
+        elNote.textContent = "Compass needs calibrating. Move your phone in a slow figure eight, away from metal and magnets.";
+      } else if (elNote.className.indexOf("alert") !== -1) {
+        elNote.className = "note";
+        elNote.textContent = "Hold your phone flat and keep it away from metal and magnets.";
+      }
+    } else if (ev.absolute && typeof ev.alpha === "number") {
+      h = (360 - ev.alpha) % 360;                        // Android fallback
+    }
+    if (h === null) return;
+    state.heading = (h + state.decl + 360) % 360;        // magnetic → true north
+    if (!state.raf) state.raf = requestAnimationFrame(frame);
+  }
+
+  function frame() {
+    state.raf = 0;
+    if (state.heading === null) return;
+    if (state.shown === null) state.shown = state.heading;
+    var diff = ((state.heading - state.shown + 540) % 360) - 180;
+    state.shown = (state.shown + diff * 0.22 + 360) % 360;   // smooth out jitter
+    setRing(state.shown);
+
+    var rel = ((state.bearing - state.shown + 540) % 360) - 180;  // + means turn right
+    var off = Math.abs(rel);
+    var found = off <= 3;
+    document.body.classList.toggle("found", found);
+    elTurn.textContent = found ? "You’re facing the qibla" :
+      (rel > 0 ? "Turn right " : "Turn left ") + Math.round(off) + "°";
+    if (Math.abs(diff) > 0.2) state.raf = requestAnimationFrame(frame);
+  }
+
+  function startCompass() {
+    var begin = function () {
+      state.started = true;
+      window.addEventListener("deviceorientationabsolute", onOrientation, true);
+      window.addEventListener("deviceorientation", onOrientation, true);
+      elGo.hidden = true;
+      elNote.className = "note";
+      elNote.textContent = "Hold your phone flat and keep it away from metal and magnets.";
+      elTurn.textContent = "Turn slowly…";
+    };
+    if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+      DeviceOrientationEvent.requestPermission().then(function (r) {
+        if (r === "granted") begin();
+        else {
+          elNote.className = "note alert";
+          elNote.textContent = "Motion & Orientation access was declined. Close the app completely, reopen it, and tap Start compass again.";
+        }
+      }).catch(function () {
+        elNote.className = "note alert";
+        elNote.textContent = "This page needs to be opened over HTTPS to use the compass.";
+      });
+    } else { begin(); }
+  }
+
+  elGo.addEventListener("click", startCompass);
+  findLocation();
+})();
+</script>
+</body>
+</html>
